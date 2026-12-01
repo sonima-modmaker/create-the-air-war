@@ -238,7 +238,8 @@ public final class DroneControllerClientHandler {
     }
 
     private static void restoreCamera(Minecraft minecraft) {
-        if (minecraft.player != null && minecraft.getCameraEntity() != minecraft.player) {
+        // Only hand back a camera this handler took: other mods may have moved it elsewhere on purpose.
+        if (minecraft.player != null && minecraft.getCameraEntity() instanceof FpvDroneEntity) {
             minecraft.setCameraEntity(minecraft.player);
         }
     }
