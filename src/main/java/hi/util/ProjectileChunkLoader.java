@@ -1,5 +1,6 @@
 package hi.util;
 
+import hi.CreateTheAirWarsMod;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
@@ -8,13 +9,19 @@ import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+@EventBusSubscriber(modid = CreateTheAirWarsMod.MODID)
 public final class ProjectileChunkLoader {
     private static final int TICKET_LEVEL = 2;
     private static final double AHEAD_SPEED_SQR = 0.25;
@@ -27,7 +34,11 @@ public final class ProjectileChunkLoader {
     }
 
     public static void update(AbstractArrow projectile) {
-        if (!(projectile.level() instanceof ServerLevel serverLevel) || !projectile.isAlive()) {
+        if (!(projectile.level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        if (!projectile.isAlive()) {
+            release(projectile);
             return;
         }
 
@@ -76,11 +87,59 @@ public final class ProjectileChunkLoader {
     }
 
     public static void release(AbstractArrow projectile) {
+        if (!(projectile.level() instanceof ServerLevel)) {
+            return;
+        }
         TicketState state = PROJECTILE_TICKETS.remove(projectile.getUUID());
         if (state == null) {
             return;
         }
         clearState(state);
+    }
+
+    public static void clearLevel(ServerLevel level) {
+        if (level == null) {
+            return;
+        }
+        Iterator<Map.Entry<UUID, TicketState>> iterator = PROJECTILE_TICKETS.entrySet().iterator();
+        while (iterator.hasNext()) {
+            TicketState state = iterator.next().getValue();
+            if (state.level == level) {
+                clearState(state);
+                iterator.remove();
+            }
+        }
+
+        ResourceKey<Level> dimension = level.dimension();
+        Iterator<Map.Entry<TicketKey, SharedTicket>> sharedIterator = SHARED_TICKETS.entrySet().iterator();
+        while (sharedIterator.hasNext()) {
+            Map.Entry<TicketKey, SharedTicket> entry = sharedIterator.next();
+            if (entry.getKey().dimension().equals(dimension)) {
+                level.getChunkSource().removeRegionTicket(TicketType.PORTAL, entry.getKey().chunk(), TICKET_LEVEL, entry.getValue().ticketPos);
+                sharedIterator.remove();
+            }
+        }
+    }
+
+    public static void clearAll() {
+        for (TicketState state : PROJECTILE_TICKETS.values()) {
+            state.chunks.clear();
+            state.level = null;
+        }
+        PROJECTILE_TICKETS.clear();
+        SHARED_TICKETS.clear();
+    }
+
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() instanceof ServerLevel serverLevel) {
+            clearLevel(serverLevel);
+        }
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        clearAll();
     }
 
     private static void syncState(TicketState state, Set<ChunkPos> requiredChunks) {
